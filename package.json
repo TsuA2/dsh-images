@@ -1,6 +1,6 @@
 {
   "name": "@kadaliao/dsh-images",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "type": "module",
   "description": "Ask for a picture and get one: a generate_image tool for the conversation model, backed by your provider's image model; an Images panel with a gallery of everything it drew; and recipes — tested prompt templates, built in, your own, or from the community — to start from, save, and share.",
   "exports": {
@@ -41,7 +41,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.6 <0.3.0"
+    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.6 <0.4.0"
   },
   "repository": {
     "type": "git",
