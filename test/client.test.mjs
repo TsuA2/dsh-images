@@ -69,7 +69,7 @@ async function loadClient({ modules = {} } = {}) {
   globalThis.window = {
     __ModuleLoader__: {
       load({ id, factory: make }) {
-        assert.equal(id, '@kadaliao/dsh-images');
+        assert.equal(id, '@tsua2/dsh-images');
         factory = make;
       },
     },

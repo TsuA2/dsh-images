@@ -8,7 +8,7 @@
  * under the DSH home; the Client half's Images panel reads that gallery through
  * loopback JSON routes.
  *
- * @module @kadaliao/dsh-images
+ * @module @tsua2/dsh-images
  */
 
 import { chmodSync, createReadStream, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildEditForm, buildInlineImageBody, buildRequest, dimensionsOf, editsEndpoint, extensionOf, imagesEndpoint, parseReply, errorMessage, prefersInlineImages, sniffMediaType, INPUT_TYPES, MAX_INPUT_IMAGES, SIZES } from './lib/provider.mjs';
+import { buildEditForm, buildInlineImageBody, buildRequest, dimensionsOf, editsEndpoint, extensionOf, imagesEndpoint, parseReply, errorMessage, prefersInlineImages, sniffMediaType, INPUT_TYPES, MAX_INPUT_IMAGES, SIZES, imageDialectOf, arkSupportsSequential } from './lib/provider.mjs';
 import { costFromList, estimateCost, familyOf, knownFamily, looksLikeImageModel, providerPerImage, totalsOf, PRICE_LIST_DATE } from './lib/pricing.mjs';
 import { catalogNames, catalogPerImage, createCatalog, lookupCatalog } from './lib/catalog.mjs';
 import { createStore, newId } from './lib/store.mjs';
@@ -432,7 +432,8 @@ function readInput(path, asked) {
  * earlier GIF stands in as its sprite sheet.
  * @returns {{bytes: Uint8Array, mediaType: string, name: string}[]}
  */
-export function resolveInputs(ctx, store, list, exec) {
+export function resolveInputs(ctx, store, list, exec, dialect = 'default') {
+  const allowedTypes = dialect === 'ark' ? INPUT_TYPES : ['image/png', 'image/jpeg', 'image/webp'];
   const asked = (Array.isArray(list) ? list : typeof list === 'string' && list.trim() !== '' ? [list] : []).map((v) => String(v ?? '').trim()).filter(Boolean);
   if (asked.length > MAX_INPUT_IMAGES) throw new Error(`at most ${MAX_INPUT_IMAGES} input images can be sent; ${asked.length} were given`);
   return asked.map((ref, i) => {
@@ -461,8 +462,10 @@ export function resolveInputs(ctx, store, list, exec) {
       name = path.split(/[\\/]/).pop() || `input-${i + 1}`;
     }
     const mediaType = sniffMediaType(bytes);
-    if (!mediaType || !INPUT_TYPES.includes(mediaType)) {
-      throw new Error(`input image "${ref}" is ${mediaType ?? 'an unrecognised image'}; image models take PNG, JPEG, WebP, BMP, TIFF, GIF or HEIC input`);
+    if (!mediaType || !allowedTypes.includes(mediaType)) {
+      const accepted = dialect === 'ark' ? 'PNG, JPEG, WebP, BMP, TIFF, GIF or HEIC' : 'PNG, JPEG or WebP';
+      const suffix = dialect === 'ark' ? 'images take' : 'image models take';
+      throw new Error(`input image "${ref}" is ${mediaType ?? 'an unrecognised image'}; ${suffix} ${accepted} input`);
     }
     const ext = extensionOf(mediaType);
     return { bytes, mediaType, name: name.toLowerCase().endsWith(`.${ext}`) ? name : `${name}.${ext}` };
@@ -488,17 +491,23 @@ export async function generate(ctx, settings, store, args, exec, keys, priceOf, 
   const delayMs = layout ? frameDelay(args.frameMs ?? rp.frameMs) : 0;
   // Only some models are known to keep to the grid; the others are tried, with a warning.
   const gifUnverified = Boolean(layout) && !gifCapable(target.model);
+  const isArk = imageDialectOf(target.baseURL, target.model) === 'ark';
+  const wantsSequential = isArk && arkSupportsSequential(target.model);
+  const requestedCount = Math.min(MAX_N, Math.max(1, Number(args.n) || 1));
+  // Seedream 5.5 / 5.0 reject `sequential_image_generation` and always return one image.
+  // Satisfy n>1 with separate single-image requests rather than sending a rejected group request.
+  const parallelCount = isArk && !wantsSequential ? requestedCount : 1;
   const body = buildRequest({
     model: target.model,
     prompt: layout ? sheetPrompt(prompt, layout) : prompt,
-    n: Math.min(MAX_N, Math.max(1, Number(args.n) || 1)),
+    n: isArk && !wantsSequential ? 1 : requestedCount,
     size: String(args.size ?? '').trim() || (layout ? layout.size : rp.size || settings.size),
     quality: String(args.quality ?? '').trim() || rp.quality || settings.quality,
     baseURL: target.baseURL,
   });
 
   // Reference images turn the request into an edit: same fields, multipart, `/images/edits`.
-  const inputs = resolveInputs(ctx, store, args.images, exec);
+  const inputs = resolveInputs(ctx, store, args.images, exec, imageDialectOf(target.baseURL, target.model));
   // A recipe that works on the user's pictures cannot be drawn without them; a picture's own recipe may.
   if (recipe && recipe.origin !== 'image' && inputs.length < recipe.inputs.length) {
     const wanted = recipe.inputs.map((input) => pick(input.label, 'en')).join('; ');
@@ -517,11 +526,17 @@ export async function generate(ctx, settings, store, args, exec, keys, priceOf, 
   const headers = { ...(transport === 'edits' ? {} : { 'content-type': 'application/json' }), ...target.headers };
   if (target.apiKey !== '') headers.authorization = `Bearer ${target.apiKey}`;
   const endpoint = transport === 'edits' ? editsEndpoint(target.baseURL) : imagesEndpoint(target.baseURL);
-  const payload = transport === 'edits' ? buildEditForm(body, inputs) : JSON.stringify(transport === 'inline' ? buildInlineImageBody(body, inputs, target.baseURL, target.model) : body);
-
+  const payloadOf = (oneBody) =>
+    transport === 'edits'
+      ? buildEditForm(oneBody, inputs)
+      : JSON.stringify(transport === 'inline' ? buildInlineImageBody(oneBody, inputs, target.baseURL, target.model) : oneBody);
+  const jsonHeaders = { ...headers, ...(transport === 'edits' ? {} : { 'content-type': 'application/json' }) };
+  const firstPayload = payloadOf(body);
+  // Build all payloads before any request, so a validation error never costs money.
+  const payloads = Array.from({ length: parallelCount }, (_, i) => (i === 0 ? firstPayload : payloadOf(body)));
   let res;
   try {
-    res = await fetch(endpoint, { method: 'POST', headers, body: payload, signal });
+    res = await fetch(endpoint, { method: 'POST', headers: transport === 'edits' ? headers : jsonHeaders, body: payloads[0], signal });
   } catch (error) {
     if (exec?.signal?.aborted) throw new Error('the image request was cancelled');
     if (timer.aborted) throw new Error(`the provider did not answer within ${Math.round(settings.timeoutMs / 1000)}s`);
@@ -537,7 +552,22 @@ export async function generate(ctx, settings, store, args, exec, keys, priceOf, 
   if (!res.ok) {
     throw new Error(`${target.provider || 'provider'} answered ${res.status}: ${json ? errorMessage(json) : text.slice(0, 300)}`);
   }
-  const replies = parseReply(json);
+  const extraJsons = [];
+  for (let i = 1; i < payloads.length; i += 1) {
+    try {
+      const extraRes = await fetch(endpoint, { method: 'POST', headers: transport === 'edits' ? headers : jsonHeaders, body: payloads[i], signal });
+      const extraText = await extraRes.text();
+      let extraJson;
+      try { extraJson = JSON.parse(extraText); } catch { extraJson = undefined; }
+      if (!extraRes.ok) throw new Error(`${target.provider || 'provider'} answered ${extraRes.status}: ${extraJson ? errorMessage(extraJson) : extraText.slice(0, 300)}`);
+      extraJsons.push(extraJson);
+    } catch (error) {
+      if (exec?.signal?.aborted) throw new Error('the image request was cancelled');
+      if (timer.aborted) throw new Error(`the provider did not answer within ${Math.round(settings.timeoutMs / 1000)}s`);
+      throw new Error(`could not reach ${target.provider || target.baseURL}: ${error?.message ?? error}`);
+    }
+  }
+  const replies = [...parseReply(json), ...extraJsons.flatMap((extra) => parseReply(extra))];
   const usage = json && typeof json === 'object' && json.usage && typeof json.usage === 'object' ? json.usage : undefined;
   const providerRecord = priceOf ? priceOf(target.model) : undefined;
   // The catalog is only asked for a model nothing closer can price.
@@ -731,7 +761,7 @@ export function buildTool(ctx, runtime, store, keys, priceOf, catalog, library) 
       images: {
         type: 'array',
         items: { type: 'string' },
-        description: `Input images (up to ${MAX_INPUT_IMAGES} here; 方舟 Seedream-4.0 takes 14, Seedream-5.x takes 10), each one of: the attachment id shown with an image in the conversation (\`sha256:…\`), the id of an image this tool generated earlier (from its result), or a file path (absolute, ~/…, or relative to the working directory). PNG, JPEG, WebP, BMP, TIFF, GIF or HEIC, one file up to 30 MB for 方舟; an earlier GIF is sent as its sprite sheet. Leave out to draw from the prompt alone.`,
+        description: `Input images (up to ${MAX_INPUT_IMAGES} here; 方舟 Seedream-4.0 takes 14, Seedream-5.x takes 10), each one of: the attachment id shown with an image in the conversation (\`sha256:…\`), the id of an image this tool generated earlier (from its result), or a file path (absolute, ~/…, or relative to the working directory). 方舟 takes PNG, JPEG, WebP, BMP, TIFF, GIF or HEIC (one file up to 30 MB); GPT Image takes PNG, JPEG or WebP; an earlier GIF is sent as its sprite sheet. Leave out to draw from the prompt alone.`,
       },
       frameMs: { type: 'integer', description: 'With frames: how long each frame shows, in milliseconds (40–1000, default 100). Lower is faster.' },
     },

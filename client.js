@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@kadaliao/dsh-images',
+  id: '@tsua2/dsh-images',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'images';
     // This client half's version; test/updates.test.mjs keeps it equal to package.json.
-    const VERSION = '0.13.1';
+    const VERSION = '0.13.1-fork.1';
     // The version and GitHub link beside the panel's title, from the shared update block once apply(ctx) has run.
     let About = null;
     const TOOL_NAME = 'generate_image';
@@ -5073,7 +5073,7 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, DICTIONARY), 'images: dictionaries');
         // This plugin's update reminder, checked when its own view opens (see the block above).
-        const updates = kadaliaoUpdates(ctx, { React, name: '@kadaliao/dsh-images', version: VERSION, reopen: () => openPanel(ctx) });
+        const updates = kadaliaoUpdates(ctx, { React, name: '@tsua2/dsh-images', version: VERSION, repo: 'https://github.com/TsuA2/dsh-images', reopen: () => openPanel(ctx) });
         About = updates.About;
         let bound = null;
         const tr = (key, params) => {

@@ -1,6 +1,6 @@
 - insert:
     - id: images
-      name: '@kadaliao/dsh-images'
+      name: '@tsua2/dsh-images'
       config:
         enabled: true
         # The image model your provider serves, e.g. gpt-image-1. Required.

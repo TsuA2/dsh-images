@@ -174,7 +174,7 @@ test('the workspace route makes the Images workspace: its folder, registered onc
 });
 
 test('settings normalize', () => {
-  assert.deepEqual(settingsOf(undefined), { enabled: true, provider: '', model: '', baseURL: '', apiKeyEnv: '', size: '1024x1024', quality: '', pricePerImage: 0, currency: 'USD', editTransport: 'auto', priceCatalog: '', timeoutMs: 180_000, workdir: '' });
+  assert.deepEqual(settingsOf(undefined), { enabled: true, provider: '', model: '', baseURL: '', apiKeyEnv: '', size: '1024x1024', quality: '', pricePerImage: 0, currency: 'USD', editTransport: 'auto', priceCatalog: '', timeoutMs: 300_000, workdir: '' });
   assert.equal(settingsOf({ editTransport: ' inline ' }).editTransport, 'inline');
   assert.equal(settingsOf({ editTransport: 'nonsense' }).editTransport, 'auto');
   assert.equal(settingsOf({ priceCatalog: false }).priceCatalog, 'off');

@@ -1,6 +1,6 @@
 {
-  "name": "@kadaliao/dsh-images",
-  "version": "0.13.1",
+  "name": "@tsua2/dsh-images",
+  "version": "0.13.1-fork.1",
   "type": "module",
   "description": "Ask for a picture and get one: a generate_image tool for the conversation model, backed by your provider's image model; an Images panel with a gallery of everything it drew; and recipes — tested prompt templates, built in, your own, or from the community — to start from, save, and share.",
   "exports": {
@@ -45,10 +45,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kadaliao/dsh-images.git"
+    "url": "git+https://github.com/TsuA2/dsh-images.git"
   },
-  "homepage": "https://github.com/kadaliao/dsh-images#readme",
-  "bugs": "https://github.com/kadaliao/dsh-images/issues",
+  "homepage": "https://github.com/TsuA2/dsh-images#readme",
+  "bugs": {
+    "url": "https://github.com/TsuA2/dsh-images/issues"
+  },
   "license": "MIT",
   "keywords": [
     "dsh",
