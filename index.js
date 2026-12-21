@@ -63,8 +63,8 @@ const PANEL_FIELDS = ['provider', 'baseURL', 'model', 'size', 'quality', 'priceP
 /** How long a picture's price waits for a first catalog download. */
 const CATALOG_WAIT_MS = 8000;
 
-/** An image request that has not answered by then is given up. */
-const DEFAULT_TIMEOUT_MS = 180_000;
+/** An image request that has not answered by then is given up. 方舟带多张大图时 base64 上传与排队都慢，放宽到 5 分钟。 */
+const DEFAULT_TIMEOUT_MS = 300_000;
 /** Images one call may ask for. */
 const MAX_N = 4;
 
@@ -73,12 +73,13 @@ const MAX_N = 4;
  * body (`inline`). `auto` follows the provider's image API; the row can pin either.
  * @param {object} settings
  * @param {string} baseURL
+ * @param {string} [model]
  * @returns {'edits'|'inline'}
  */
-export function editTransportOf(settings, baseURL) {
+export function editTransportOf(settings, baseURL, model) {
   const asked = String(settings?.editTransport ?? '').trim();
   if (asked === 'edits' || asked === 'inline') return asked;
-  return prefersInlineImages(baseURL) ? 'inline' : 'edits';
+  return prefersInlineImages(baseURL, model) ? 'inline' : 'edits';
 }
 
 /**
@@ -461,7 +462,7 @@ export function resolveInputs(ctx, store, list, exec) {
     }
     const mediaType = sniffMediaType(bytes);
     if (!mediaType || !INPUT_TYPES.includes(mediaType)) {
-      throw new Error(`input image "${ref}" is ${mediaType ?? 'not a PNG, JPEG or WebP image'}; image models take PNG, JPEG or WebP input`);
+      throw new Error(`input image "${ref}" is ${mediaType ?? 'an unrecognised image'}; image models take PNG, JPEG, WebP, BMP, TIFF, GIF or HEIC input`);
     }
     const ext = extensionOf(mediaType);
     return { bytes, mediaType, name: name.toLowerCase().endsWith(`.${ext}`) ? name : `${name}.${ext}` };
@@ -493,6 +494,7 @@ export async function generate(ctx, settings, store, args, exec, keys, priceOf, 
     n: Math.min(MAX_N, Math.max(1, Number(args.n) || 1)),
     size: String(args.size ?? '').trim() || (layout ? layout.size : rp.size || settings.size),
     quality: String(args.quality ?? '').trim() || rp.quality || settings.quality,
+    baseURL: target.baseURL,
   });
 
   // Reference images turn the request into an edit: same fields, multipart, `/images/edits`.
@@ -510,12 +512,12 @@ export async function generate(ctx, settings, store, args, exec, keys, priceOf, 
   // Input images go to the multipart edit, or inside the generation body. The request is
   // sent one way only: a failed edit repeated as a generation could come back as a picture
   // made without the input images.
-  const transport = inputs.length > 0 ? editTransportOf(settings, target.baseURL) : 'none';
+  const transport = inputs.length > 0 ? editTransportOf(settings, target.baseURL, target.model) : 'none';
   // A multipart body sets its own content type, boundary included.
   const headers = { ...(transport === 'edits' ? {} : { 'content-type': 'application/json' }), ...target.headers };
   if (target.apiKey !== '') headers.authorization = `Bearer ${target.apiKey}`;
   const endpoint = transport === 'edits' ? editsEndpoint(target.baseURL) : imagesEndpoint(target.baseURL);
-  const payload = transport === 'edits' ? buildEditForm(body, inputs) : JSON.stringify(transport === 'inline' ? buildInlineImageBody(body, inputs) : body);
+  const payload = transport === 'edits' ? buildEditForm(body, inputs) : JSON.stringify(transport === 'inline' ? buildInlineImageBody(body, inputs, target.baseURL, target.model) : body);
 
   let res;
   try {
@@ -729,7 +731,7 @@ export function buildTool(ctx, runtime, store, keys, priceOf, catalog, library) 
       images: {
         type: 'array',
         items: { type: 'string' },
-        description: `Input images (up to ${MAX_INPUT_IMAGES}), each one of: the attachment id shown with an image in the conversation (\`sha256:…\`), the id of an image this tool generated earlier (from its result), or a file path (absolute, ~/…, or relative to the working directory). PNG, JPEG or WebP; an earlier GIF is sent as its sprite sheet. Leave out to draw from the prompt alone.`,
+        description: `Input images (up to ${MAX_INPUT_IMAGES} here; 方舟 Seedream-4.0 takes 14, Seedream-5.x takes 10), each one of: the attachment id shown with an image in the conversation (\`sha256:…\`), the id of an image this tool generated earlier (from its result), or a file path (absolute, ~/…, or relative to the working directory). PNG, JPEG, WebP, BMP, TIFF, GIF or HEIC, one file up to 30 MB for 方舟; an earlier GIF is sent as its sprite sheet. Leave out to draw from the prompt alone.`,
       },
       frameMs: { type: 'integer', description: 'With frames: how long each frame shows, in milliseconds (40–1000, default 100). Lower is faster.' },
     },
